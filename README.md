@@ -16,6 +16,7 @@ Google Tasks を Claude などの MCP 対応クライアントから使えるよ
 - **MCP の認可の仕様に合わせた**：Protected Resource Metadata（`/.well-known/oauth-protected-resource`）を返し、401 に `WWW-Authenticate` を付けます。
 - **redirect_uri を検証する**：`ALLOWED_REDIRECT_URIS` とループバックアドレスだけを許可します。upstream は任意の URI を受け付けるので、罠のリンク経由で認可コードを第三者に渡してしまうおそれがあります。
 - **refresh_token に対応した**：クライアントがトークンを自動で更新できるので、定期的に接続し直す必要がありません。
+- **URL トークン認証と管理画面を追加した**：OAuth を使わないクライアント向けに、`/mcp/<トークン>` で接続できるようにしました。トークンは Basic 認証付きの管理画面（`/admin/`）から Google ログインして発行・再生成・削除できます。
 - **Google Analytics を外した**：upstream の作者の Google Analytics を、プライバシーポリシーのページから外しました。
 
 ## 使えるツール
@@ -163,7 +164,8 @@ curl -si -X POST https://example.com/google_tasks_mcp/mcp | grep -i www-authenti
 
 ### 6. クライアントをつなぐ
 
-claude.ai や Claude Desktop では、「設定」→「コネクタ」→「カスタムコネクタを追加」で、URL に `https://example.com/google_tasks_mcp/mcp` を入れます。「接続」を押すと Google のログイン画面が開くので、ログインして Google Tasks の権限を許可します。
+- **OAuth 対応クライアント**：claude.ai や Claude Desktop では、「設定」→「コネクタ」→「カスタムコネクタを追加」で、URL に `https://example.com/google_tasks_mcp/mcp` を入れます。「接続」を押すと Google のログイン画面が開くので、ログインして Google Tasks の権限を許可します。
+- **OAuth を使わないクライアント（URL トークン）**：`/etc/default/google-tasks-mcp` に `ADMIN_USERNAME` と `ADMIN_PASSWORD` を設定して再起動し、`https://example.com/google_tasks_mcp/admin/` を開きます。ラベル名を入れて「Google でログインして発行」を押すと、専用の URL（`https://example.com/google_tasks_mcp/mcp/<トークン>`）が発行されます。URL トークンは無期限で、管理画面から再生成・Google 再連携・削除ができます。
 
 ## ほかの AI をつなぐ
 
@@ -209,8 +211,10 @@ upstream の変更を取り込むときは、この fork の変更（上の「�
 | `PORT` | いいえ | 待ち受けるポート（既定は `3000`。例の service では `8005`） |
 | `LOG_LEVEL` | いいえ | trace・debug・info・warn・error（既定は info） |
 | `ALLOWED_ORIGINS` | いいえ | ブラウザから直接呼ぶクライアントに CORS を許可する origin。カンマ区切り |
+| `ADMIN_USERNAME` | 管理画面を使う場合 | 管理画面（`/admin/`）の Basic 認証ユーザー名。未設定なら管理画面は無効（503） |
+| `ADMIN_PASSWORD` | 管理画面を使う場合 | 管理画面（`/admin/`）の Basic 認証パスワード。未設定なら管理画面は無効（503） |
 
-例の service では、秘密でない値は service に、秘密の値（`GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`ENCRYPTION_SECRET`）は `/etc/default/google-tasks-mcp` に書いています。
+例の service では、秘密でない値は service に、秘密の値（`GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`ENCRYPTION_SECRET`・`ADMIN_USERNAME`・`ADMIN_PASSWORD`）は `/etc/default/google-tasks-mcp` に書いています。
 
 ## トークンの寿命
 

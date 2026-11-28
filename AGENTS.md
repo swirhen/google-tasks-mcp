@@ -14,8 +14,10 @@
   ├── OAuth：/register・/authorize・/callback・/token → src/auth/oauth.ts
   ├── メタデータ：/.well-known/oauth-protected-resource[/mcp]・/.well-known/oauth-authorization-server
   ├── MCP：/mcp（GET・POST）→ Bearer 認証（middleware.ts）→ mcp-endpoints.ts
+  │     └── /mcp/:token（GET・POST）→ URL トークン認証（middleware.ts）→ mcp-endpoints.ts
   │     └── POST ごとに McpServer を作り、ツールを登録して 1 回だけ応答する（状態を持たない）
   │           └── src/tools/*.ts → src/google/api.ts → Google Tasks API
+  ├── 管理画面：/admin/・/admin/connect・/admin/api/tokens → Basic 認証（middleware.ts）→ src/server/admin.ts
   └── 静的ページ：/・/privacy-policy・/favicon.ico・/health
 ```
 
@@ -32,10 +34,11 @@
 - `src/serve.ts`：Node 用の起動口（`npm start`）。`src/index.ts` の `export default { fetch }` を `@hono/node-server` で動かす。
 - `src/utils/kv.ts`：KV を 1 つだけ開き、3 か所（トークン・OAuth のセッション・回数制限）で共有する。`KV_PATH` で SQLite に永続化する。
 - `src/config.ts`：`getPublicBaseUrl`（`PUBLIC_BASE_URL`）と `isAllowedRedirectUri`（`ALLOWED_REDIRECT_URIS` とループバック）。
-- `src/server/app.ts`：Protected Resource Metadata。メタデータは `PUBLIC_BASE_URL` で組み立てる。GA の CSP の許可は削除した。
-- `src/server/middleware.ts`：401 に `WWW-Authenticate: Bearer resource_metadata=...` を付ける。
-- `src/auth/oauth.ts`：`/register` と `/authorize` で redirect_uri を検証し、弾いた URI はクエリを除いてログに出す。refresh_token の発行と `grant_type=refresh_token`（ローテーション）を処理する。
-- `src/auth/token-store.ts`：refresh_token の保存（`["refresh_tokens", <token>]`、180 日）。
+- `src/server/app.ts`：Protected Resource Metadata。メタデータは `PUBLIC_BASE_URL` で組み立てる。GA の CSP の許可は削除した。`/mcp/:token`（URL トークン認証）と `/admin/`（管理画面）を追加した。
+- `src/server/middleware.ts`：401 に `WWW-Authenticate: Bearer resource_metadata=...` を付ける。URL トークン認証（`authenticatePathToken`）と管理画面用 Basic 認証（`authenticateAdmin`）を追加した。
+- `src/server/admin.ts` / `public/admin.html`：URL トークンを Google OAuth 連携で発行・再生成・Google 再連携・削除する管理画面。
+- `src/auth/oauth.ts`：`/register` と `/authorize` で redirect_uri を検証し、弾いた URI はクエリを除いてログに出す。refresh_token の発行と `grant_type=refresh_token`（ローテーション）を処理する。管理画面からの Google 連携コールバックにも対応した。
+- `src/auth/token-store.ts`：refresh_token の保存（`["refresh_tokens", <token>]`、180 日）と、無期限 URL トークン（`persistent: true`・`["url_tokens", <id>]`）の管理を追加した。
 - `public/privacy-policy.html`：upstream の作者の Google Analytics のタグを削除した。
 - `google-tasks-mcp.service` / `google-tasks-mcp.env.example`：systemd の定義と設定ファイルの雛形。README では service を「例」として扱っている（下の「うちの環境」の値がそのまま入っている）。
 
@@ -52,10 +55,10 @@ upstream を取り込むときは、上のファイルがぶつかりやすい�
 ## うちの環境
 
 - サーバー：`prod-checker`（SSH の Host 名）。配置先は `/home/swirhen/google-tasks-mcp`（README の `/opt/google-tasks-mcp` に当たる）。動かすユーザーは `swirhen`。Node は `/usr/local/bin/node`（v22）。
-- 公開 URL：`https://swirhen.tv/google_tasks_mcp/`（MCP は `https://swirhen.tv/google_tasks_mcp/mcp`）。待ち受けは `127.0.0.1:8005`。
+- 公開 URL：`https://swirhen.tv/google_tasks_mcp/`（OAuth MCP は `https://swirhen.tv/google_tasks_mcp/mcp`、URL トークン MCP は `https://swirhen.tv/google_tasks_mcp/mcp/<トークン>`、管理画面は `https://swirhen.tv/google_tasks_mcp/admin/`）。待ち受けは `127.0.0.1:8005`。
 - リバースプロキシ：Apache。設定は dotfile リポジトリの `apache2/sites-available/000-default.conf` にある。本番の `/etc/apache2/sites-available/000-default.conf` はそこへのシンボリックリンク。`/google_tasks_mcp/` と、ドメイン直下の `/.well-known/oauth-authorization-server/google_tasks_mcp`・`/.well-known/oauth-protected-resource/google_tasks_mcp` を中継している。dotfile を `git pull` してから `sudo apachectl configtest && sudo systemctl reload apache2` で反映する。
 - systemd：`google-tasks-mcp.service`。リポジトリの定義ファイルをそのまま `/etc/systemd/system/` にコピーしている。`ALLOWED_REDIRECT_URIS` もこのファイルにあり、許可リストを変えるときはここを直してコミットする。
-- 設定ファイル：`/etc/default/google-tasks-mcp`（root・600）に `GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`ENCRYPTION_SECRET`・`LOG_LEVEL` がある。`ENCRYPTION_SECRET` はサーバー上で生成したもので、手元にはない。手元の `google-tasks-mcp.env`（Git 管理外）には Google の 2 つだけが入っていて、`ENCRYPTION_SECRET` は空。**手元のファイルで本番のファイルを丸ごと上書きしない**（`ENCRYPTION_SECRET` が消える）。
+- 設定ファイル：`/etc/default/google-tasks-mcp`（root・600）に `GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`ENCRYPTION_SECRET`・`ADMIN_USERNAME`・`ADMIN_PASSWORD`・`LOG_LEVEL` がある。`ENCRYPTION_SECRET` はサーバー上で生成したもので、手元にはない。手元の `google-tasks-mcp.env`（Git 管理外）には Google の 2 つだけが入っていて、`ENCRYPTION_SECRET` は空。**手元のファイルで本番のファイルを丸ごと上書きしない**（`ENCRYPTION_SECRET` が消える）。
 - KV：`/home/swirhen/.local/share/google-tasks-mcp/kv.sqlite3`。
 - Google Cloud：OAuth クライアントは「ウェブアプリケーション」で、承認済みのリダイレクト URI は `https://swirhen.tv/google_tasks_mcp/callback`。公開ステータスは「本番環境」で、審査は受けていない（ログイン時に未確認の警告が出る）。
 - 許可しているクライアント：claude.ai（`https://claude.ai/api/mcp/auth_callback`）、Meta AI（`https://agent.meta.ai/api/hatch/oauth/callback`）、ChatGPT（`https://chatgpt.com/connector/oauth/cAQbDyE5Jz4V`）。

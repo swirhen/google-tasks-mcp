@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import { getKv, type Kv } from "../utils/kv.ts";
 import { createLogger } from "../utils/logger.ts";
 import { rateLimit } from "../server/rate-limiter.ts";
-import { isAllowedRedirectUri } from "../config.ts";
+import { getPublicBaseUrl, isAllowedRedirectUri } from "../config.ts";
 
 const logger = createLogger({ component: "oauth" });
 
@@ -24,6 +24,9 @@ interface OAuthSession {
   codeChallengeMethod?: string;
   redirectUri: string;
   clientId?: string;
+  mode?: "admin_url_token";
+  tokenName?: string;
+  targetId?: string;
 }
 
 interface AuthCode {
@@ -118,6 +121,38 @@ export async function initOAuthStore() {
   await oauthStore.init();
 }
 
+export function generateUrlToken(): string {
+  return crypto.randomBytes(24).toString("base64url");
+}
+
+function buildGoogleAuthUrl(config: OAuthConfig, internalState: string): string {
+  const googleAuthUrl = new URL(GOOGLE_AUTH_URL);
+  googleAuthUrl.searchParams.append("response_type", "code");
+  googleAuthUrl.searchParams.append("client_id", config.clientId);
+  googleAuthUrl.searchParams.append("redirect_uri", config.redirectUri);
+  googleAuthUrl.searchParams.append("scope", "https://www.googleapis.com/auth/tasks");
+  googleAuthUrl.searchParams.append("state", internalState);
+  googleAuthUrl.searchParams.append("access_type", "offline");
+  googleAuthUrl.searchParams.append("prompt", "consent");
+  return googleAuthUrl.toString();
+}
+
+// 管理画面から URL トークン発行・再連携のために Google OAuth を開始する
+export async function startAdminGoogleAuth(
+  config: OAuthConfig,
+  options: { name: string; targetId?: string }
+): Promise<string> {
+  const internalState = crypto.randomUUID();
+  await oauthStore.storeSession(internalState, {
+    state: internalState,
+    redirectUri: config.redirectUri,
+    mode: "admin_url_token",
+    tokenName: options.name,
+    targetId: options.targetId,
+  });
+  return buildGoogleAuthUrl(config, internalState);
+}
+
 export function createOAuthRouter(config: OAuthConfig) {
   const oauth = new Hono();
 
@@ -196,25 +231,17 @@ export function createOAuthRouter(config: OAuthConfig) {
       clientId,
     });
 
-    const googleAuthUrl = new URL(GOOGLE_AUTH_URL);
-    googleAuthUrl.searchParams.append("response_type", "code");
-    googleAuthUrl.searchParams.append("client_id", config.clientId);
-    googleAuthUrl.searchParams.append("redirect_uri", config.redirectUri);
-    googleAuthUrl.searchParams.append("scope", "https://www.googleapis.com/auth/tasks");
-    googleAuthUrl.searchParams.append("state", internalState);
-    googleAuthUrl.searchParams.append("access_type", "offline");
-    googleAuthUrl.searchParams.append("prompt", "consent");
-
-    return c.redirect(googleAuthUrl.toString());
+    return c.redirect(buildGoogleAuthUrl(config, internalState));
     }
   );
 
   oauth.get("/callback", async (c) => {
     const code = c.req.query("code");
     const internalState = c.req.query("state");
+    const oauthError = c.req.query("error");
 
-    if (!code || !internalState) {
-      logger.warn("OAuth callback failed: missing code or state");
+    if (!internalState) {
+      logger.warn("OAuth callback failed: missing state");
       return c.json({ error: "invalid_request" }, 400);
     }
 
@@ -222,6 +249,65 @@ export function createOAuthRouter(config: OAuthConfig) {
     if (!session) {
       logger.warn("OAuth callback failed: invalid or expired state");
       return c.json({ error: "invalid_state" }, 400);
+    }
+
+    if (session.mode === "admin_url_token") {
+      await oauthStore.deleteSession(internalState);
+      const adminUrl = `${getPublicBaseUrl(c.req.url)}/admin/`;
+
+      if (oauthError || !code) {
+        logger.warn("Admin Google OAuth callback failed", { error: oauthError || "missing_code" });
+        return c.redirect(`${adminUrl}?error=${encodeURIComponent(oauthError || "missing_code")}`);
+      }
+
+      try {
+        const tokenResponse = await fetch(GOOGLE_TOKEN_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            code,
+            client_id: config.clientId,
+            client_secret: config.clientSecret,
+            redirect_uri: config.redirectUri,
+            grant_type: "authorization_code",
+          }),
+        });
+        const tokenData = await tokenResponse.json();
+        if (!tokenResponse.ok || !tokenData.access_token || !tokenData.refresh_token) {
+          logger.error("Admin Google token exchange failed", { status: tokenResponse.status });
+          return c.redirect(`${adminUrl}?error=token_exchange_failed`);
+        }
+
+        const googleTokens: TokenData = {
+          googleAccessToken: tokenData.access_token,
+          googleRefreshToken: tokenData.refresh_token,
+          expiresAt: Date.now() + (tokenData.expires_in || 3600) * 1000,
+        };
+
+        if (session.targetId) {
+          const updated = await tokenStore.updateUrlTokenGoogleAuth(session.targetId, googleTokens);
+          if (!updated) {
+            return c.redirect(`${adminUrl}?error=token_not_found`);
+          }
+          logger.info("Admin URL token Google auth updated");
+          return c.redirect(`${adminUrl}?status=reconnected`);
+        }
+
+        const id = crypto.randomUUID();
+        const token = generateUrlToken();
+        const name = (session.tokenName || "default").trim().slice(0, 64) || "default";
+        await tokenStore.createUrlToken(id, name, token, googleTokens);
+        logger.info("Admin URL token created");
+        return c.redirect(`${adminUrl}?status=created`);
+      } catch (error) {
+        logger.error("Admin Google token exchange error", { error: String(error) });
+        return c.redirect(`${adminUrl}?error=server_error`);
+      }
+    }
+
+    if (!code) {
+      logger.warn("OAuth callback failed: missing code");
+      return c.json({ error: "invalid_request" }, 400);
     }
 
     logger.info("Processing OAuth callback from Google");

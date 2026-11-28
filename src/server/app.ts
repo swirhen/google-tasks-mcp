@@ -3,8 +3,9 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { readFile } from "node:fs/promises";
 import { createOAuthRouter } from "../auth/oauth.ts";
-import { authenticateBearer } from "./middleware.ts";
+import { authenticateBearer, authenticatePathToken } from "./middleware.ts";
 import { handleMcpGet, handleMcpPost } from "./mcp-endpoints.ts";
+import { createAdminRouter } from "./admin.ts";
 import { getPublicBaseUrl } from "../config.ts";
 
 export interface ServerConfig {
@@ -82,6 +83,16 @@ export function createApp(config: ServerConfig) {
 
   app.get(MCP_ENDPOINT, authenticateBearer, handleMcpGet);
   app.post(MCP_ENDPOINT, authenticateBearer, handleMcpPost);
+
+  // URL トークン認証（OAuth 非対応クライアント向け）
+  app.get(`${MCP_ENDPOINT}/:token`, authenticatePathToken, handleMcpGet);
+  app.post(`${MCP_ENDPOINT}/:token`, authenticatePathToken, handleMcpPost);
+  app.get(`${MCP_ENDPOINT}/:token/`, authenticatePathToken, handleMcpGet);
+  app.post(`${MCP_ENDPOINT}/:token/`, authenticatePathToken, handleMcpPost);
+
+  // 管理画面（末尾スラッシュなしは /admin/ へ寄せて相対パスを安定させる）
+  app.get("/admin", (c) => c.redirect(`${getPublicBaseUrl(c.req.url)}/admin/`));
+  app.route("/admin/", createAdminRouter(config.oauthConfig));
 
   // MCP クライアントは /.well-known/oauth-protected-resource[/mcp] から認可サーバーを探す
   const protectedResourceMetadata = (c: Context) => {
