@@ -47,6 +47,16 @@ export async function handleMcpPost(c: Context) {
     }, 400);
   }
 
+  // JSON-RPC 通知（id なし）はレスポンスを返さないため、Streamable HTTP 仕様に従い 202 Accepted を即座に返す
+  const isNotificationOnly = Array.isArray(message)
+    ? message.length > 0 && message.every((m) => typeof m === "object" && m !== null && !("id" in m))
+    : typeof message === "object" && message !== null && !("id" in message);
+
+  if (isNotificationOnly) {
+    logger.info("MCP notification accepted via POST");
+    return c.body(null, 202);
+  }
+
   const { readable, writable } = new TransformStream();
   const writer = writable.getWriter();
   const encoder = new TextEncoder();
