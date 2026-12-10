@@ -54,7 +54,7 @@ upstream を取り込むときは、上のファイルがぶつかりやすい�
 
 ## うちの環境
 
-- サーバー：`prod-checker`（SSH の Host 名）。配置先は `/home/swirhen/google-tasks-mcp`（README の `/opt/google-tasks-mcp` に当たる）。動かすユーザーは `swirhen`。Node は `/usr/local/bin/node`（v22）。
+- サーバー：`prod-checker`（SSH の Host 名）。配置先は `/home/swirhen/google-tasks-mcp`（README の `/opt/google-tasks-mcp` に当たる）。動かすユーザーは `swirhen`。Node は apt（nodesource）で入れた `/usr/bin/node`（v22）。`apt upgrade` で上がる。2026-12-10 に `n` で入れた `/usr/local/bin/node` から切り替え、`n` 版は削除した。
 - 公開 URL：`https://swirhen.tv/google_tasks_mcp/`（OAuth MCP は `https://swirhen.tv/google_tasks_mcp/mcp`、URL トークン MCP は `https://swirhen.tv/google_tasks_mcp/mcp/<トークン>`、管理画面は `https://swirhen.tv/google_tasks_mcp/admin/`）。待ち受けは `127.0.0.1:8005`。
 - リバースプロキシ：Apache。設定は dotfile リポジトリの `apache2/sites-available/000-default.conf` にある。本番の `/etc/apache2/sites-available/000-default.conf` はそこへのシンボリックリンク。`/google_tasks_mcp/` と、ドメイン直下の `/.well-known/oauth-authorization-server/google_tasks_mcp`・`/.well-known/oauth-protected-resource/google_tasks_mcp` を中継している。dotfile を `git pull` してから `sudo apachectl configtest && sudo systemctl reload apache2` で反映する。
 - systemd：`google-tasks-mcp.service`。リポジトリの定義ファイルをそのまま `/etc/systemd/system/` にコピーしている。`ALLOWED_REDIRECT_URIS` もこのファイルにあり、許可リストを変えるときはここを直してコミットする。
