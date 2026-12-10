@@ -14,7 +14,9 @@ Google Tasks を Claude などの MCP 対応クライアントから使えるよ
 - **KV を永続化する**：`KV_PATH` を指定すると、Deno KV を SQLite ファイルに保存します。再起動しても接続が消えません。
 - **サブパス配下に置ける**：`PUBLIC_BASE_URL` で外から見た URL を指定します。OAuth のメタデータはその URL を返します。
 - **MCP の認可の仕様に合わせた**：Protected Resource Metadata（`/.well-known/oauth-protected-resource`）を返し、401 に `WWW-Authenticate` を付けます。
-- **redirect_uri を検証する**：`ALLOWED_REDIRECT_URIS` とループバックアドレスだけを許可します。upstream は任意の URI を受け付けるので、罠のリンク経由で認可コードを第三者に渡してしまうおそれがあります。
+- **redirect_uri を検証する**：`ALLOWED_REDIRECT_URIS` とループバックアドレスだけを許可します。upstream は任意の URI を受け付けるので、罠のリンク経由で認可コードを第三者に渡してしまうおそれがあります。`/authorize` では、client_id が登録済みで、redirect_uri がそのクライアントの登録したものかも確かめます。
+- **PKCE を必須にした**：`/authorize` は `code_challenge_method=S256` の要求だけを受け付け、`/token` では `code_verifier` と `client_id` の一致を必ず確かめます。
+- **回数制限を回避しにくくした**：接続元は `X-Forwarded-For` の右端（リバースプロキシが付け足した値）で数えます。左側はクライアントが自由に書けるためです。
 - **refresh_token に対応した**：クライアントがトークンを自動で更新できるので、定期的に接続し直す必要がありません。
 - **URL トークン認証と管理画面を追加した**：OAuth を使わないクライアント向けに、`/mcp/<トークン>` で接続できるようにしました。トークンは Basic 認証付きの管理画面（`/admin/`）から Google ログインして発行・再生成・削除できます。
 - **Google Analytics を外した**：upstream の作者の Google Analytics を、プライバシーポリシーのページから外しました。
@@ -126,7 +128,7 @@ curl -s http://127.0.0.1:8005/health   # {"status":"ok"}
 **サブパス配下に置く場合は、ドメイン直下の `/.well-known/` も 2 つ中継してください。**MCP クライアントは、RFC 8414・RFC 9728 に従って、`https://example.com/.well-known/oauth-authorization-server/google_tasks_mcp` のように、ドメイン直下にパスを挿し込んだ URL でもメタデータを探しに来るためです。サブドメインのドメイン直下に置く場合は不要です。
 
 - `PUBLIC_BASE_URL` は、どちらの置き方でも必ず設定してください。リバースプロキシが `Host` を書き換えると、サーバーからは外の URL が分からないためです。
-- `X-Forwarded-For` を付けてください。OAuth のエンドポイントの回数制限を、接続元ごとに数えるのに使います。
+- `X-Forwarded-For` を付けてください。OAuth のエンドポイントの回数制限を、接続元ごとに数えるのに使います。サーバーは右端の値を接続元とみなすので、リバースプロキシは 1 段だけにして、受け取った値の右に接続元を付け足す設定にしてください（下の Apache・nginx の例はそうなっています）。
 - MCP の応答は SSE（`text/event-stream`）で返します。nginx では、バッファリングを止めておくと確実です。
 
 Apache（`mod_proxy` と `mod_proxy_http` が必要。`X-Forwarded-For` は自動で付く）:
@@ -234,6 +236,8 @@ upstream の変更を取り込むときは、この fork の変更（上の「�
 | 症状 | 確認すること |
 | --- | --- |
 | 接続の途中で `invalid_redirect_uri` や `redirect_uri is not allowed` が出る | 「[ほかの AI をつなぐ](#ほかの-ai-をつなぐ)」を参照。ログの `redirectUris=[...]` を許可リストに足す |
+| 接続の途中で `code_challenge with code_challenge_method=S256 is required` が出る | そのクライアントが PKCE（S256）を使っていない。ログの `PKCE S256 required` の行に redirect_uri が出る。このサーバーは PKCE なしの接続を受け付けない |
+| 接続の途中で `Unknown client_id` が出る | クライアントが `/register` で登録せずに来ている。動的クライアント登録に対応したクライアントで接続し直す |
 | Google の画面で `redirect_uri_mismatch` が出る | Google Cloud の「承認済みのリダイレクト URI」と `GOOGLE_REDIRECT_URI` が完全に一致しているか |
 | クライアントが OAuth を始めない、メタデータが見つからないと言われる | 手順 5 の `/.well-known/` の中継と、メタデータの中の URL（`PUBLIC_BASE_URL`） |
 | Google のログイン画面で「アクセスをブロック」と出る | 公開ステータスが「テスト」で、そのアカウントがテストユーザーに入っていない |

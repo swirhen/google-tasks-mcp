@@ -37,12 +37,15 @@
 - `src/server/app.ts`：Protected Resource Metadata。メタデータは `PUBLIC_BASE_URL` で組み立てる。GA の CSP の許可は削除した。`/mcp/:token`（URL トークン認証）と `/admin/`（管理画面）を追加した。
 - `src/server/middleware.ts`：401 に `WWW-Authenticate: Bearer resource_metadata=...` を付ける。URL トークン認証（`authenticatePathToken`）と管理画面用 Basic 認証（`authenticateAdmin`）を追加した。
 - `src/server/admin.ts` / `public/admin.html`：URL トークンを Google OAuth 連携で発行・再生成・Google 再連携・削除する管理画面。
-- `src/auth/oauth.ts`：`/register` と `/authorize` で redirect_uri を検証し、弾いた URI はクエリを除いてログに出す。refresh_token の発行と `grant_type=refresh_token`（ローテーション）を処理する。管理画面からの Google 連携コールバックにも対応した。
+- `src/auth/oauth.ts`：`/register` と `/authorize` で redirect_uri を検証し、弾いた URI はクエリを除いてログに出す。`/authorize` では client_id が登録済みか、redirect_uri がそのクライアントの登録したものか、PKCE が S256 かも確かめる。`/token`（authorization_code）では client_id の一致と code_verifier を必ず確かめる（2026-12-10、upstream の 54a3a62・ffdfa57 に当たるものを自前で書いた）。refresh_token の発行と `grant_type=refresh_token`（ローテーション）を処理する。管理画面からの Google 連携コールバックにも対応した。
 - `src/auth/token-store.ts`：refresh_token の保存（`["refresh_tokens", <token>]`、180 日）と、無期限 URL トークン（`persistent: true`・`["url_tokens", <id>]`）の管理を追加した。
+- `src/server/rate-limiter.ts`：接続元を `X-Forwarded-For` の右端（Apache が付け足した値）で数える。upstream は値をまるごとキーにしていて、左側を変えれば回数制限を回避できた。
 - `public/privacy-policy.html`：upstream の作者の Google Analytics のタグを削除した。
 - `google-tasks-mcp.service` / `google-tasks-mcp.env.example`：systemd の定義と設定ファイルの雛形。README では service を「例」として扱っている（下の「うちの環境」の値がそのまま入っている）。
 
 upstream を取り込むときは、上のファイルがぶつかりやすい。取り込んだら README の「このフォークについて」とこの節も見直す。
+
+upstream は 2026-10〜11 に stateless 化・Store 抽象・grant モデルへ大きく作り替えたので、まるごとのマージはしない。セキュリティ修正は中身を読んで自前で書く（2026-12-10 に見直し済み：upstream/main の 68c0a0c まで）。見送ったもの：保存トークンのハッシュ化、アクセストークンの 1 時間化、ALLOWED_DOMAIN、refresh_token 再利用時の grant 無効化、`__proto__` の扱い（63df157、実害なし）。zod 3 の high（メモリ枯渇）は zod 4 でしか直らず未対応。
 
 ## 注意
 

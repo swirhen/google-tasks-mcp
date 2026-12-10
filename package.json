@@ -28,9 +28,9 @@
   "homepage": "https://github.com/akutishevsky/google-tasks-mcp#readme",
   "dependencies": {
     "@deno/kv": "^0.8.4",
-    "@hono/node-server": "^1.13.7",
-    "@modelcontextprotocol/sdk": "^1.0.4",
-    "hono": "^4.10.5",
+    "@hono/node-server": "^1.19.19",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "hono": "^4.13.24",
     "zod": "^3.25.76",
     "zod-to-json-schema": "^3.24.6"
   },

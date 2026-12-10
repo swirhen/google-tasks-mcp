@@ -6,3 +6,6 @@ build/
 .vscode/
 .idea/
 google-tasks-mcp.env
+
+# Google Cloud からダウンロードした OAuth クライアントの JSON（秘密情報を含む）
+client_secret_*.json

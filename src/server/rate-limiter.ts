@@ -12,6 +12,18 @@ interface RateLimitConfig {
   windowMs: number;
 }
 
+// 回数制限に使うクライアントのアドレス。X-Forwarded-For の左側はクライアントが自由に書けるので、
+// 手前のリバースプロキシ（Apache）が付け足した右端の値を使う。プロキシを通らない直のアクセスでは
+// X-Forwarded-For 自体がクライアントの書いた値になるが、待ち受けは 127.0.0.1 なので外からは来ない
+export function clientIp(headers: Headers): string {
+  const entries = (headers.get("x-forwarded-for") ?? "")
+    .split(",")
+    .map((e) => e.trim())
+    .filter(Boolean);
+  if (entries.length > 0) return entries[entries.length - 1];
+  return headers.get("x-real-ip") || "unknown";
+}
+
 export function rateLimit(config: RateLimitConfig) {
   return async (c: Context, next: Next) => {
     if (!kv) {
@@ -19,7 +31,7 @@ export function rateLimit(config: RateLimitConfig) {
       return;
     }
 
-    const ip = c.req.header("x-forwarded-for") || c.req.header("x-real-ip") || "unknown";
+    const ip = clientIp(c.req.raw.headers);
     const key = ["rate_limit", c.req.path, ip];
 
     const now = Date.now();

@@ -164,6 +164,10 @@ export function createOAuthRouter(config: OAuthConfig) {
       const clientId = crypto.randomUUID();
 
       const requestedUris: unknown[] = Array.isArray(body.redirect_uris) ? body.redirect_uris : [];
+      if (requestedUris.length === 0) {
+        logger.warn("OAuth client registration rejected: redirect_uris missing");
+        return c.json({ error: "invalid_client_metadata", error_description: "redirect_uris must be a non-empty array" }, 400);
+      }
       if (!requestedUris.every((u) => typeof u === "string" && isAllowedRedirectUri(u))) {
         logger.warn("OAuth client registration rejected: redirect_uri not allowed", {
           redirectUris: requestedUris.map(describeRedirectUri),
@@ -173,14 +177,14 @@ export function createOAuthRouter(config: OAuthConfig) {
 
       await oauthStore.registerClient(clientId, {
         clientId,
-        redirectUris: body.redirect_uris || [],
+        redirectUris: requestedUris as string[],
       });
 
       logger.info("OAuth client registered");
 
       return c.json({
         client_id: clientId,
-        redirect_uris: body.redirect_uris || [],
+        redirect_uris: requestedUris,
       });
     }
   );
@@ -212,6 +216,31 @@ export function createOAuthRouter(config: OAuthConfig) {
         redirectUri: describeRedirectUri(redirectUri),
       });
       return c.json({ error: "invalid_request", error_description: "redirect_uri is not allowed" }, 400);
+    }
+
+    // 登録のないクライアントや、登録していない redirect_uri へは認可コードを返さない
+    const client = clientId ? await oauthStore.getClient(clientId) : null;
+    if (!client) {
+      logger.warn("OAuth authorization failed: unknown client_id", {
+        redirectUri: describeRedirectUri(redirectUri),
+      });
+      return c.json({ error: "invalid_client", error_description: "Unknown client_id" }, 400);
+    }
+
+    if (!Array.isArray(client.redirectUris) || !client.redirectUris.includes(redirectUri)) {
+      logger.warn("OAuth authorization failed: redirect_uri not registered for client", {
+        redirectUri: describeRedirectUri(redirectUri),
+      });
+      return c.json({ error: "invalid_request", error_description: "redirect_uri is not registered for this client" }, 400);
+    }
+
+    // PKCE は必須（OAuth 2.1・MCP の認可仕様）。S256 だけを受け付ける
+    if (!codeChallenge || codeChallengeMethod !== "S256") {
+      logger.warn("OAuth authorization failed: PKCE S256 required", {
+        redirectUri: describeRedirectUri(redirectUri),
+        codeChallengeMethod: codeChallengeMethod || "(none)",
+      });
+      return c.json({ error: "invalid_request", error_description: "code_challenge with code_challenge_method=S256 is required" }, 400);
     }
 
     if (!state) {
@@ -362,17 +391,27 @@ export function createOAuthRouter(config: OAuthConfig) {
       return c.json({ error: "invalid_grant", error_description: "redirect_uri does not match authorization request" }, 400);
     }
 
-    if (authCodeData.codeChallenge) {
-      if (!codeVerifier) {
-        logger.warn("PKCE validation failed: missing code_verifier");
-        return c.json({ error: "invalid_request", error_description: "code_verifier required" }, 400);
-      }
+    const clientId = typeof body.client_id === "string" ? body.client_id : "";
+    if (!authCodeData.clientId || clientId !== authCodeData.clientId) {
+      logger.warn("Token exchange failed: client_id mismatch");
+      return c.json({ error: "invalid_grant", error_description: "client_id does not match authorization request" }, 400);
+    }
 
-      const hash = base64URLEncode(sha256(codeVerifier));
-      if (hash !== authCodeData.codeChallenge) {
-        logger.warn("PKCE validation failed: invalid code_verifier");
-        return c.json({ error: "invalid_grant", error_description: "invalid code_verifier" }, 400);
-      }
+    // /authorize で code_challenge を必須にしたので、ここでも必ず確かめる
+    if (!authCodeData.codeChallenge) {
+      logger.warn("PKCE validation failed: authorization code has no code_challenge");
+      return c.json({ error: "invalid_grant", error_description: "authorization request did not use PKCE" }, 400);
+    }
+
+    if (typeof codeVerifier !== "string" || !codeVerifier) {
+      logger.warn("PKCE validation failed: missing code_verifier");
+      return c.json({ error: "invalid_request", error_description: "code_verifier required" }, 400);
+    }
+
+    const hash = base64URLEncode(sha256(codeVerifier));
+    if (hash !== authCodeData.codeChallenge) {
+      logger.warn("PKCE validation failed: invalid code_verifier");
+      return c.json({ error: "invalid_grant", error_description: "invalid code_verifier" }, 400);
     }
 
     try {
